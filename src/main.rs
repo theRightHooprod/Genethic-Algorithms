@@ -176,15 +176,6 @@ fn main() {
         poblation_mothers.push(parent2);
     }
 
-    for _ in 0..(mutation_rate * 10.0) as usize {
-        let target_idx = rng.random_range(0..poblation_mothers.len() / 2);
-        poblation_father[target_idx].mutate(mutation_rate);
-    }
-    for _ in 0..(mutation_rate * 10.0) as usize {
-        let target_idx = rng.random_range(0..poblation_father.len() / 2);
-        poblation_mothers[target_idx].mutate(mutation_rate);
-    }
-
     for i in 0..pop_size {
         if i % 2 == 0 {
             let parent1 = tournament_select(&poblation_father, &mut rng);
