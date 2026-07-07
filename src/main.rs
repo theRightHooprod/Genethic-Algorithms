@@ -4,6 +4,48 @@ use std::io::{self, BufWriter, Write};
 use std::thread;
 use std::time::Duration;
 
+fn cal_y_anfis(x: &f64, variables: &Vec<u8>) -> f64 {
+    if variables.len() < 7 {
+        return 0.0;
+    }
+
+    // Decode u8 genes to floats
+    let mean1 = variables[0] as f64;
+    let mut sigma1 = variables[1] as f64;
+    let z1 = variables[2] as f64;
+
+    let mean2 = variables[3] as f64;
+    let mut sigma2 = variables[4] as f64;
+    let z2 = variables[5] as f64;
+
+    let scale = variables[6] as f64;
+
+    // Avoid division by zero
+    if sigma1 == 0.0 {
+        sigma1 = 1.0;
+    }
+    if sigma2 == 0.0 {
+        sigma2 = 1.0;
+    }
+
+    // Step 1: Fuzzify inputs (Gaussian Membership)
+    let w1 = (-(x - mean1).powi(2) / (2.0 * sigma1.powi(2))).exp();
+    let w2 = (-(x - mean2).powi(2) / (2.0 * sigma2.powi(2))).exp();
+
+    // Step 2: Normalize weights
+    let sum_w = w1 + w2;
+    if sum_w == 0.0 {
+        return 0.0;
+    }
+    let nw1 = w1 / sum_w;
+    let nw2 = w2 / sum_w;
+
+    // Step 3: Defuzzify (Zeroth-order combination)
+    let y = (nw1 * z1) + (nw2 * z2);
+
+    y * scale
+}
+
 fn cal_target_y(x: &f64) -> f64 {
     cal_y(x, &vec![8, 25, 4, 45, 10, 17, 35])
 }
@@ -82,7 +124,7 @@ impl Individual {
         for i in 1..1000 {
             let x = (i as f64) / 10.0;
             let y_target = cal_target_y(&x);
-            let y = cal_y(&x, &after_weight_gens);
+            let y = cal_y_anfis(&x, &after_weight_gens);
 
             error += (y_target - y).abs();
         }
