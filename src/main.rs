@@ -4,40 +4,34 @@ use std::io::{BufWriter, Write};
 use std::thread;
 use std::time::Duration;
 
-fn cal_y_anfis(x: &f64, variables: &Vec<u8>) -> f64 {
-    if variables.len() < 7 {
+struct FuzzyRuleFirstOrder {
+    mean: f64,
+    std_dev: f64,
+    p: f64,
+    q: f64,
+}
+
+fn membership_degree(x: f64, mean: f64, std_dev: f64) -> f64 {
+    (-((x - mean).powi(2)) / (2.0 * std_dev.powi(2))).exp()
+}
+
+fn cal_y_ts_first_order(x: f64, rules: &[FuzzyRuleFirstOrder]) -> f64 {
+    let mut total_weight = 0.0;
+    let mut weighted_output = 0.0;
+
+    for rule in rules {
+        let weight = membership_degree(x, rule.mean, rule.std_dev);
+        let rule_output = rule.p * x + rule.q;
+
+        weighted_output += weight * rule_output;
+        total_weight += weight;
+    }
+
+    if total_weight == 0.0 {
         return 0.0;
     }
 
-    let mean1 = variables[0] as f64;
-    let mut sigma1 = variables[1] as f64;
-    let z1 = variables[2] as f64;
-
-    let mean2 = variables[3] as f64;
-    let mut sigma2 = variables[4] as f64;
-    let z2 = variables[5] as f64;
-
-    let scale = variables[6] as f64;
-
-    if sigma1 == 0.0 {
-        sigma1 = 1.0;
-    }
-    if sigma2 == 0.0 {
-        sigma2 = 1.0;
-    }
-
-    let w1 = (-(x - mean1).powi(2) / (2.0 * sigma1.powi(2))).exp();
-    let w2 = (-(x - mean2).powi(2) / (2.0 * sigma2.powi(2))).exp();
-
-    let sum_w = w1 + w2;
-    if sum_w == 0.0 {
-        return 0.0;
-    }
-    let nw1 = w1 / sum_w;
-    let nw2 = w2 / sum_w;
-
-    let y = (nw1 * z1) + (nw2 * z2);
-    y * scale
+    weighted_output / total_weight
 }
 
 fn cal_target_y(x: &f64) -> f64 {
@@ -80,6 +74,11 @@ impl Individual {
             rng.random_range(1..=255),
             rng.random_range(1..=255),
             rng.random_range(1..=255),
+            rng.random_range(1..=255),
+            rng.random_range(1..=255),
+            rng.random_range(1..=255),
+            rng.random_range(1..=255),
+            rng.random_range(1..=255),
         ];
 
         let mut ind = Individual {
@@ -91,26 +90,66 @@ impl Individual {
     }
 
     fn calc_fitness(&mut self) {
-        let max_gen = *self.genes.iter().max().unwrap_or(&1) as f64;
-        let safe_max = if max_gen == 0.0 { 1.0 } else { max_gen };
+        if self.genes.len() < 12 {
+            self.fitness = f64::MAX;
+            return;
+        }
+
+        let max_gen = *self.genes.iter().max().unwrap_or(&1);
+
+        let factor = if max_gen > 0 { 255 / max_gen } else { 1 };
+
+        let safe_factor = if factor == 0 { 1 } else { factor };
 
         let after_weight_gens: Vec<u8> = self
             .genes
             .iter()
             .map(|&g| {
-                let ratio = (g as f64) / safe_max;
-                let value = (ratio * 255.0).round() as u8;
-                if value == 0 { 1 } else { value }
+                let value = g / safe_factor;
+
+                if value == 0 {
+                    return 1;
+                }
+
+                value
             })
             .collect();
 
+        self.genes = after_weight_gens;
+
+        let rules = vec![
+            FuzzyRuleFirstOrder {
+                mean: (self.genes[0] as f64),    // Target near 0.0
+                std_dev: (self.genes[1] as f64), // Target near 4.0
+                p: (self.genes[2] as f64),
+                q: (self.genes[3] as f64),
+            },
+            FuzzyRuleFirstOrder {
+                mean: (self.genes[4] as f64),    // Target near 6.0
+                std_dev: (self.genes[5] as f64), // Target near 4.0
+                p: (self.genes[6] as f64),
+                q: (self.genes[7] as f64),
+            },
+            FuzzyRuleFirstOrder {
+                mean: (self.genes[8] as f64),    // Target near 12.0
+                std_dev: (self.genes[9] as f64), // Target near 4.0
+                p: (self.genes[10] as f64),
+                q: (self.genes[11] as f64),
+            },
+        ];
+
         let mut error: f64 = 0.0;
-        for i in 1..1000 {
+
+        // Loop 1 to 120 from image
+        for i in 1..=1000 {
             let x = (i as f64) / 10.0;
             let y_target = cal_target_y(&x);
-            let y = cal_y_anfis(&x, &after_weight_gens);
+
+            let y = cal_y_ts_first_order(x, &rules);
+
             error += (y_target - y).abs();
         }
+
         self.fitness = error;
     }
 
@@ -164,8 +203,8 @@ impl Individual {
 fn main() {
     let elitism = true;
     let pop_size = 100;
-    let mutation_rate = 0.05;
-    let max_generations = 50;
+    let mutation_rate = 0.15;
+    let max_generations = 100;
     let mut rng = rand::rng();
 
     let mut population: Vec<Individual> = (0..pop_size).map(|_| Individual::new_random()).collect();
@@ -200,7 +239,7 @@ fn main() {
         }
 
         for ind in next_generation.iter_mut() {
-            if rng.random_bool(0.2) {
+            if rng.random_bool(mutation_rate) {
                 ind.mutate(mutation_rate);
             }
         }
@@ -263,20 +302,30 @@ fn output_curve_anfis(file_name: &str, variables: &Vec<u8>) {
         .unwrap();
     let mut writer = BufWriter::new(file);
 
-    let max_gen = *variables.iter().max().unwrap_or(&1) as f64;
-    let safe_max = if max_gen == 0.0 { 1.0 } else { max_gen };
-    let normalized_genes: Vec<u8> = variables
-        .iter()
-        .map(|&g| {
-            let ratio = (g as f64) / safe_max;
-            let value = (ratio * 255.0).round() as u8;
-            if value == 0 { 1 } else { value }
-        })
-        .collect();
+    let rules = vec![
+        FuzzyRuleFirstOrder {
+            mean: (variables[0] as f64),    // Target near 0.0
+            std_dev: (variables[1] as f64), // Target near 4.0
+            p: (variables[2] as f64),
+            q: (variables[3] as f64),
+        },
+        FuzzyRuleFirstOrder {
+            mean: (variables[4] as f64),    // Target near 6.0
+            std_dev: (variables[5] as f64), // Target near 4.0
+            p: (variables[6] as f64),
+            q: (variables[7] as f64),
+        },
+        FuzzyRuleFirstOrder {
+            mean: (variables[8] as f64),    // Target near 12.0
+            std_dev: (variables[9] as f64), // Target near 4.0
+            p: (variables[10] as f64),
+            q: (variables[11] as f64),
+        },
+    ];
 
     for i in 1..1000 {
         let x = (i as f64) / 10.0;
-        let y = cal_y_anfis(&x, &normalized_genes);
+        let y = cal_y_ts_first_order(x, &rules);
         writeln!(writer, "{},{}", x, y).unwrap();
     }
 }
