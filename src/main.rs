@@ -4,11 +4,39 @@ use std::io::{self, BufWriter, Write};
 use std::thread;
 use std::time::Duration;
 
-fn cal_target_y(x: &f64) -> f64 {
-    cal_y(x, &vec![8, 25, 4, 45, 10, 17, 35])
+struct FuzzyRuleFirstOrder {
+    mean: f64,
+    std_dev: f64,
+    p: f64,
+    q: f64,
 }
 
-fn cal_y(x: &f64, variables: &Vec<u8>) -> f64 {
+fn membership_degree(x: f64, mean: f64, std_dev: f64) -> f64 {
+    (-((x - mean).powi(2)) / (2.0 * std_dev.powi(2))).exp()
+}
+
+fn cal_y_ts_first_order(x: f64, rules: &[FuzzyRuleFirstOrder]) -> f64 {
+    let mut total_weight = 0.0;
+    let mut weighted_output = 0.0;
+
+    for rule in rules {
+        let weight = membership_degree(x, rule.mean, rule.std_dev);
+        let rule_output = rule.p * x + rule.q;
+
+        weighted_output += weight * rule_output;
+        total_weight += weight;
+    }
+
+    if total_weight == 0.0 {
+        return 0.0;
+    }
+
+    weighted_output / total_weight
+}
+
+fn cal_target_y(x: &f64) -> f64 {
+    let variables = &vec![8, 25, 4, 45, 10, 17, 35];
+
     if variables.len() < 7 {
         return 0.0;
     }
@@ -38,6 +66,11 @@ impl Individual {
         let mut rng = rand::rng();
 
         let genes = vec![
+            rng.random_range(1..=255),
+            rng.random_range(1..=255),
+            rng.random_range(1..=255),
+            rng.random_range(1..=255),
+            rng.random_range(1..=255),
             rng.random_range(1..=255),
             rng.random_range(1..=255),
             rng.random_range(1..=255),
@@ -79,12 +112,33 @@ impl Individual {
 
         self.genes = after_weight_gens;
 
+        let rules = vec![
+            FuzzyRuleFirstOrder {
+                mean: (self.genes[0] as f64),    // Target near 0.0
+                std_dev: (self.genes[1] as f64), // Target near 4.0
+                p: (self.genes[2] as f64),
+                q: (self.genes[3] as f64),
+            },
+            FuzzyRuleFirstOrder {
+                mean: (self.genes[4] as f64),    // Target near 6.0
+                std_dev: (self.genes[5] as f64), // Target near 4.0
+                p: (self.genes[6] as f64),
+                q: (self.genes[7] as f64),
+            },
+            FuzzyRuleFirstOrder {
+                mean: (self.genes[8] as f64),    // Target near 12.0
+                std_dev: (self.genes[9] as f64), // Target near 4.0
+                p: (self.genes[10] as f64),
+                q: (self.genes[11] as f64),
+            },
+        ];
+
         let mut error: f64 = 0.0;
 
         for i in 1..1000 {
             let x = (i as f64) / 10.0;
             let y_target = cal_target_y(&x);
-            let y = cal_y(&x, &self.genes);
+            let y = cal_y_ts_first_order(x, &rules);
 
             error += (y_target - y).abs();
         }
@@ -108,24 +162,24 @@ impl Individual {
 
     fn crossover(&self, other: &Self) -> (Self, Self) {
         let mut rng = rand::rng();
-        let cut_point = rng.random_range(0..=55);
+        let cut_point = rng.random_range(0..=95); // 12 bytes * 8 bits = 96 bits
 
-        let mut p1_buf = [0u8; 8];
-        let mut p2_buf = [0u8; 8];
+        let mut p1_buf = [0u8; 16];
+        let mut p2_buf = [0u8; 16];
 
-        p1_buf[..7].copy_from_slice(&self.genes[..7]);
-        p2_buf[..7].copy_from_slice(&other.genes[..7]);
+        p1_buf[..12].copy_from_slice(&self.genes[..12]);
+        p2_buf[..12].copy_from_slice(&other.genes[..12]);
 
-        let p1 = u64::from_le_bytes(p1_buf);
-        let p2 = u64::from_le_bytes(p2_buf);
+        let p1 = u128::from_le_bytes(p1_buf);
+        let p2 = u128::from_le_bytes(p2_buf);
 
-        let mask = (1u64 << cut_point) - 1;
+        let mask = (1u128 << cut_point) - 1;
 
         let c1 = (p1 & mask) | (p2 & !mask);
         let c2 = (p2 & mask) | (p1 & !mask);
 
-        let c1_genes = c1.to_le_bytes()[..7].to_vec();
-        let c2_genes = c2.to_le_bytes()[..7].to_vec();
+        let c1_genes = c1.to_le_bytes()[..12].to_vec();
+        let c2_genes = c2.to_le_bytes()[..12].to_vec();
 
         let mut child = Individual {
             genes: c1_genes,
@@ -145,7 +199,7 @@ impl Individual {
 }
 
 fn main() {
-    let elitism = true;
+    let elitism = false;
     let pop_size = 100;
     let mutation_rate = 0.15;
     let mut rng = rand::rng();
@@ -204,7 +258,7 @@ fn main() {
         thread::sleep(Duration::from_millis(50));
     }
 
-    let best_child = &next_generation.last().unwrap();
+    let best_child = &next_generation.first().unwrap();
 
     println!("Total population size: {}", next_generation.len());
     println!("Target: [8, 25, 4, 45, 10, 17, 35]");
@@ -229,7 +283,33 @@ fn tournament_select(pop: &[Individual], rng: &mut impl Rng) -> Individual {
 }
 
 fn output_target_curve() {
-    output_curve("target_curve", &vec![8, 25, 4, 45, 10, 17, 35]);
+    let file_path = format!("{}.csv", "target_curve");
+    let file = match OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(&file_path)
+    {
+        Ok(f) => f,
+        Err(e) => {
+            eprintln!("Failed to open {}: {}", file_path, e);
+            return;
+        }
+    };
+
+    let mut writer = BufWriter::new(file);
+
+    for i in 1..1000 {
+        let x = (i as f64) / 10.0;
+        let y = cal_target_y(&x);
+
+        if let Err(e) = writer_output(&mut writer, x, y) {
+            eprintln!("Write error: {}", e);
+        }
+    }
+
+    if let Err(e) = writer.flush() {
+        eprintln!("Flush error: {}", e);
+    }
 }
 
 fn output_curve(file_name: &str, variables: &Vec<u8>) {
@@ -248,9 +328,30 @@ fn output_curve(file_name: &str, variables: &Vec<u8>) {
 
     let mut writer = BufWriter::new(file);
 
+    let rules = vec![
+        FuzzyRuleFirstOrder {
+            mean: (variables[0] as f64),    // Target near 0.0
+            std_dev: (variables[1] as f64), // Target near 4.0
+            p: (variables[2] as f64),
+            q: (variables[3] as f64),
+        },
+        FuzzyRuleFirstOrder {
+            mean: (variables[4] as f64),    // Target near 6.0
+            std_dev: (variables[5] as f64), // Target near 4.0
+            p: (variables[6] as f64),
+            q: (variables[7] as f64),
+        },
+        FuzzyRuleFirstOrder {
+            mean: (variables[8] as f64),    // Target near 12.0
+            std_dev: (variables[9] as f64), // Target near 4.0
+            p: (variables[10] as f64),
+            q: (variables[11] as f64),
+        },
+    ];
+
     for i in 1..1000 {
         let x = (i as f64) / 10.0;
-        let y = cal_y(&x, variables);
+        let y = cal_y_ts_first_order(x, &rules);
 
         if let Err(e) = writer_output(&mut writer, x, y) {
             eprintln!("Write error: {}", e);
