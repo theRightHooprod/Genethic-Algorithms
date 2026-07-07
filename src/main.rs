@@ -258,7 +258,7 @@ fn main() {
         thread::sleep(Duration::from_millis(50));
     }
 
-    let best_child = &next_generation.first().unwrap();
+    let best_child = &next_generation.last().unwrap();
 
     println!("Total population size: {}", next_generation.len());
     println!("Target: [8, 25, 4, 45, 10, 17, 35]");
