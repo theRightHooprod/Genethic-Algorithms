@@ -77,12 +77,14 @@ impl Individual {
             })
             .collect();
 
+        self.genes = after_weight_gens;
+
         let mut error: f64 = 0.0;
 
         for i in 1..1000 {
             let x = (i as f64) / 10.0;
             let y_target = cal_target_y(&x);
-            let y = cal_y(&x, &after_weight_gens);
+            let y = cal_y(&x, &self.genes);
 
             error += (y_target - y).abs();
         }
@@ -143,7 +145,7 @@ impl Individual {
 }
 
 fn main() {
-    let elitism = false;
+    let elitism = true;
     let pop_size = 100;
     let mutation_rate = 0.15;
     let mut rng = rand::rng();
